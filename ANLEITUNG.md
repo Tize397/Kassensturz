@@ -41,6 +41,13 @@ Am bequemsten geht das am Computer (ca. 10 Minuten).
 - Unter „Mehr → Backup & Export“ regelmäßig „Backup teilen“ und z. B. Google Drive wählen. Die App erinnert dich, wenn das letzte Backup älter als einen Monat ist.
 - Updates: Bei einer neuen Version alle Dateien aus dem ZIP bei GitHub erneut hochladen (vorhandene ersetzen). Eine alte Datei `icon-text-192.png` kannst du bei GitHub löschen, sie wird nicht mehr gebraucht. Die App zeigt danach „Neue Version verfügbar“, ein Tipp auf „Jetzt laden“ genügt. Deine Daten bleiben erhalten.
 
+## Neu in 2.14: Belegstapel
+- Wähle oder teile beliebig viele Fotos und PDFs. Die App legt sie auf einen Stapel und liest sie selbstständig nacheinander. Du kannst währenddessen etwas anderes in der App machen oder die App wechseln.
+- Kommst du zurück, steht der erste Beleg mit allen Positionen zum Prüfen bereit. Speichern, und der nächste kommt von selbst. „Später“ legt einen Beleg ans Ende, „Verwerfen“ nimmt ihn vom Stapel.
+- Der Reiter „Beleg“ zeigt mit einer Zahl, wie viele Belege noch warten.
+- Schließt Android die App zwischendurch, geht nichts verloren: Fertig gelesene Belege, angefangene Prüfungen und noch nicht gelesene Fotos liegen im Gerät und es geht beim nächsten Öffnen weiter. Komplett geschlossen liest die App nicht weiter, das erlaubt Android für Web-Apps nicht.
+- Nach dem Speichern oder Verwerfen löscht die App das Foto wieder aus ihrem Speicher.
+
 ## Neu in 2.13: Flüssiger Start
 - Die KI lädt und rechnet jetzt in einem eigenen Hintergrund-Prozess (neue Datei `ki-worker.js`). Die App ist direkt nach dem Start bedienbar und hakt auch nicht mehr, während ein Bon gelesen wird.
 - **Hochladen:** Die neue Datei `ki-worker.js` gehört ins Hauptverzeichnis, neben `ki.js`. Den Ordner `ki` nicht erneut hochladen.

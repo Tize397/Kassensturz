@@ -426,9 +426,9 @@ function loadTesseract(){
 }
 let pageTag='',pageNote='';
 function setProgress(label,p){
-  if(!ui.ocr)return;ui.ocr.label=(pageTag?pageTag+': ':'')+(pageNote?pageNote+' – ':'')+label;if(p!=null)ui.ocr.p=p;
+  const g=ui.stackProg;if(!g)return;g.label=(pageTag?pageTag+': ':'')+(pageNote?pageNote+' – ':'')+label;if(p!=null)g.p=p;
   const l=document.getElementById('ocr-label'),b=document.getElementById('ocr-bar');
-  if(l)l.textContent=ui.ocr.label;if(b)b.style.width=Math.round((ui.ocr.p||0)*100)+'%';
+  if(l)l.textContent=g.label;if(b)b.style.width=Math.round((g.p||0)*100)+'%';
 }
 let ocrPass='';
 async function getWorker(){
@@ -873,53 +873,140 @@ async function readOne(file,keepPhoto,rot,fixed){
     return res;
   }finally{if(!keepPhoto)URL.revokeObjectURL(url)}
 }
-async function runOCR(file,opts){
-  if(!file)return;
-  const pdf=isPdf(file),o=opts||{};
-  if(ui.photoUrl){URL.revokeObjectURL(ui.photoUrl);ui.photoUrl=null}
-  ui.lastFile=pdf?null:file;
-  ui.err='';ui.draft=null;ui.pick=null;ui.ocr={label:pdf?'Öffne PDF …':'Bereite Foto vor …',p:0};go('beleg');
+/* ---------- Belegstapel ----------
+   Gewählte Fotos und PDFs kommen sofort auf den Stapel und werden im Gerät gespeichert (eigene Ablage in der App-Datenbank).
+   Die App liest sie nacheinander selbstständig, auch während du etwas anderes machst. Jedes Ergebnis und jede angefangene
+   Prüfung wird mitgespeichert. Wird die App zwischendurch beendet, liest sie beim nächsten Start einfach weiter.
+   Du arbeitest den Stapel von oben ab. Nach dem Speichern oder Verwerfen wird der Beleg samt Foto gelöscht. */
+let stackPumping=false,stackTimer=0;
+const stackSort=()=>ui.stack.sort((a,b)=>a.ord-b.ord);
+const stackCur=()=>ui.draft&&ui.draft.sid?ui.stack.find(e=>e.id===ui.draft.sid):null;
+function stackSave(e){stkPut(e).catch(()=>{})}
+async function stackLoad(){
+  try{const list=await stkAll();list.forEach(e=>{if(e.status==='reading')e.status='wait'});ui.stack=list;stackSort()}catch(e){ui.stack=[]}
+}
+// Neue Belege hinten anlegen. groups: je Beleg eine Liste von Dateien (mehrere = Seiten einer Rechnung)
+async function stackAdd(groups){
+  groups=groups.map(g=>g.filter(Boolean)).filter(g=>g.length);if(!groups.length)return;
+  if(!ui.stack.length)ui.stackDone=0;
+  let ord=Math.max(Date.now(),...ui.stack.map(e=>e.ord+1));
+  for(const g of groups){
+    const e={id:uid(),ord:ord++,added:Date.now(),parts:g.map(f=>({name:f.name||'',type:f.type||''})),status:'wait',files:g};
+    ui.stack.push(e);
+    try{for(let k=0;k<g.length;k++)await stkFilePut(e.id+'#'+k,g[k]);await stkPut(e)}catch(x){}   // klappt das Speichern nicht, liest die App trotzdem
+  }
+  ui.flash='';ui.err='';ui.pick=null;
+  stackPump();
+  if(!ui.draft)stackShow();
+  go('beleg');
+}
+async function stackFiles(e){
+  if(e.files)return e.files;
+  const fs=[];for(let k=0;k<e.parts.length;k++){const b=await stkFileGet(e.id+'#'+k);if(!b)throw new Error('gone');
+    fs.push(b instanceof File?b:new File([b],e.parts[k].name||'beleg',{type:e.parts[k].type||b.type}))}
+  return e.files=fs;
+}
+async function stackRead(e){
+  const files=await stackFiles(e);
+  if(files.length===1){
+    const res=await readOne(files[0],false,e.rot||0,e.rot!=null);
+    if(!(res.text||'').trim())throw new Error(isPdf(files[0])?'emptypdf':'empty');
+    return {text:res.text,p:applyCodes(res.p,res.codes),rot:res.rot||0};
+  }
+  const texts=[],codes=[];
+  try{for(let i=0;i<files.length;i++){pageTag=`Seite ${i+1} von ${files.length}`;const r=await readOne(files[i],false);texts.push(r.text||'');if(r.codes)codes.push(...r.codes)}}
+  finally{pageTag=''}
+  const text=texts.join('\n');if(!text.trim())throw new Error('emptypages');
+  const p=applyCodes(parseReceipt(text),codes);p.pages=files.length;
+  return {text,p,rot:0};
+}
+function stackErr(x,e){
+  const m=x&&x.message,pdf=e.parts.length===1&&isPdf(e.parts[0]);
+  return m==='empty'?'Auf dem Foto wurde kein Text gefunden. Fotografiere den Bon gerade, formatfüllend und gut beleuchtet, oder kopiere den Text mit Google Lens.':
+    m==='emptypdf'?'In diesem PDF wurde kein Text gefunden.':m==='emptypages'?'Auf den Seiten wurde kein Text gefunden.':
+    m==='noamounts'?'In diesem Beleg habe ich keine Beträge gefunden. Prüfe den Text unten oder trage den Beleg selbst ein.':
+    m==='gone'?'Das Foto dieses Belegs ist nicht mehr im Gerät gespeichert. Wähle es bitte noch einmal aus.':ocrErr(x,pdf);
+}
+// Liest alle wartenden Belege nacheinander
+async function stackPump(){
+  if(stackPumping)return;stackPumping=true;
   try{
-    let res;
-    // Beim Stapel-Scan wurde dieser Beleg vielleicht schon im Hintergrund gelesen
-    if(ui.pre&&ui.pre.file===file&&o.rot==null){const pre=ui.pre;ui.pre=null;ui.ocr.label='Lese Beleg …';render();
-      const out=await pre.promise;if(out.e)throw out.e;res=out.r;if(res.photoUrl){ui.photoUrl=res.photoUrl;delete res.photoUrl}}
-    else res=await readOne(file,true,o.rot||0,o.rot!=null);
-    ui.ocr=null;ui.paste=res.text||'';ui.rot=res.rot||0;
-    if(!ui.paste.trim()){ui.err=pdf?'In diesem PDF wurde kein Text gefunden.':'Auf dem Foto wurde kein Text gefunden. Fotografiere den Bon gerade, formatfüllend und gut beleuchtet, oder kopiere den Text mit Google Lens.';render();return}
-    parseNow(applyCodes(res.p,res.codes));
-    if(ui.queue&&ui.queue.length)setTimeout(prefetchNext,400);
-  }catch(e){ui.ocr=null;ui.err=ocrErr(e,pdf);render()}
+    for(;;){
+      const e=ui.stack.find(x=>x.status==='wait');if(!e)break;
+      e.status='reading';ui.stackProg={id:e.id,label:'Bereite Foto vor …',p:0};stackSave(e);stackRefresh();
+      try{
+        const r=await stackRead(e);
+        if(!r.p.items.length&&r.p.total==null){e.res={text:r.text,rot:r.rot};throw new Error('noamounts')}
+        e.res=r;e.status='ready';delete e.err;
+      }catch(x){e.status='error';e.err=stackErr(x,e)}
+      ui.stackProg=null;
+      if(!ui.stack.includes(e))continue;   // inzwischen verworfen
+      stackSave(e);stackShow();
+    }
+  }finally{stackPumping=false;ui.stackProg=null}
 }
-// Stapel-Scan: den nächsten Beleg schon lesen, während der aktuelle geprüft wird
-function prefetchNext(){
-  if(!ui.queue||!ui.queue.length||ui.pre)return;
-  const f=ui.queue[0];
-  ui.pre={file:f,promise:readOne(f,'bg').then(r=>({r}),e=>({e}))};
+// Obersten Beleg öffnen, wenn gerade nichts anderes offen ist. Sonst nur Zähler und Leiste auffrischen.
+async function stackShow(){
+  if(ui.draft||ui.pick){stackRefresh();return}
+  const e=ui.stack[0];
+  if(e&&e.status==='ready'){await stackOpen(e);return}
+  if(e&&e.status==='error'){ui.paste=(e.res&&e.res.text)||'';ui.rot=(e.res&&e.res.rot)||0}
+  if(ui.tab==='beleg'&&document.getElementById('ocr-label'))render();else stackRefresh();   // nur die Fortschrittsanzeige neu aufbauen, nie eine Eingabe
 }
-// Vorgelesenen Beleg verwerfen (Stapel abgebrochen)
-function dropPrefetch(){
-  const pre=ui.pre;ui.pre=null;
-  if(pre)pre.promise.then(o=>{if(o.r&&o.r.photoUrl)URL.revokeObjectURL(o.r.photoUrl)});
+async function stackOpen(e){
+  let url=null;
+  try{const fs=await stackFiles(e);if(fs.length===1&&!isPdf(fs[0]))url=URL.createObjectURL(fs[0])}catch(x){}
+  if(ui.draft||!ui.stack.includes(e)){if(url)URL.revokeObjectURL(url);stackRefresh();return}
+  if(ui.photoUrl)URL.revokeObjectURL(ui.photoUrl);ui.photoUrl=url;
+  ui.paste=e.res.text;ui.rot=e.res.rot||0;ui.err='';ui.dup=null;ui.dupOk=false;ui.repDone=0;
+  if(e.draft)ui.draft=e.draft;
+  else{ui.draft=makeDraft(e.res.p);ui.draft.text=e.res.text;ui.draft.removed=[]}
+  ui.draft.sid=e.id;
+  if(ui.tab==='beleg'){render();window.scrollTo(0,0)}else stackRefresh();
 }
-// Mehrere Seiten (z. B. Screenshots einer langen Rechnung) zu einem Beleg zusammenfügen
-async function runPages(files){
-  ui.queue=null;ui.qTotal=0;ui.qSaved=0;ui.pick=null;
+// Angefangene Prüfung mitspeichern (kurz nach jeder Änderung und beim Verlassen der App)
+function stackKeep(now){
+  const e=stackCur(),d=ui.draft;if(!e)return;
+  clearTimeout(stackTimer);
+  const go=()=>{if(!ui.stack.includes(e))return;try{e.draft=JSON.parse(JSON.stringify(d));stackSave(e)}catch(x){}};
+  if(now)go();else stackTimer=setTimeout(go,700);
+}
+// Beleg vom Stapel nehmen (gespeichert oder verworfen)
+function stackDrop(id){
+  const e=ui.stack.find(x=>x.id===id);if(!e)return;
+  ui.stack.splice(ui.stack.indexOf(e),1);stkDel(e).catch(()=>{});
+}
+// Für später: ans Ende des Stapels legen, angefangene Prüfung bleibt
+function stackLater(){
+  const e=stackCur()||ui.stack[0];if(!e||ui.stack.length<2)return;
+  if(ui.draft&&ui.draft.sid===e.id){stackKeep(true);ui.draft=null}
+  e.ord=Math.max(...ui.stack.map(x=>x.ord))+1;stackSort();stackSave(e);
   if(ui.photoUrl){URL.revokeObjectURL(ui.photoUrl);ui.photoUrl=null}
-  ui.err='';ui.draft=null;ui.ocr={label:'Bereite vor …',p:0};go('beleg');
-  const texts=[],codes=[];let cur=null;
-  try{
-    for(let i=0;i<files.length;i++){cur=files[i];pageTag=`Seite ${i+1} von ${files.length}`;
-      const res=await readOne(files[i],i===0);texts.push(res.text||'');if(res.codes)codes.push(...res.codes)}
-  }catch(e){pageTag='';ui.ocr=null;ui.err=ocrErr(e,isPdf(cur));render();return}
-  pageTag='';ui.ocr=null;ui.paste=texts.join('\n');
-  if(!ui.paste.trim()){ui.err='Auf den Seiten wurde kein Text gefunden.';render();return}
-  const p=applyCodes(parseReceipt(ui.paste),codes);p.pages=files.length;parseNow(p);
+  ui.err='';ui.dup=null;stackShow();if(ui.stack[0].status!=='ready')render();
+}
+// Gedreht neu lesen: Beleg kommt nach oben und wird als Nächstes gelesen
+function stackRotate(){
+  const e=stackCur()||ui.stack[0];if(!e||e.parts.length!==1||isPdf(e.parts[0]))return;
+  e.rot=((e.rot!=null?e.rot:(e.res&&e.res.rot)||0)+90)%360;delete e.res;delete e.draft;delete e.err;e.status='wait';
+  e.ord=Math.min(...ui.stack.map(x=>x.ord))-1;stackSort();stackSave(e);
+  ui.draft=null;ui.err='';ui.dup=null;if(ui.photoUrl){URL.revokeObjectURL(ui.photoUrl);ui.photoUrl=null}
+  stackPump();render();
+}
+function stackRetry(){
+  const e=ui.stack[0];if(!e||e.status!=='error')return;
+  delete e.err;delete e.res;e.status='wait';stackSave(e);stackPump();render();
+}
+// Kleine Anzeigen ohne die ganze Seite neu aufzubauen (Eingaben und Fokus bleiben unberührt)
+function stackRefresh(){
+  const n=ui.stack.length,a=document.querySelector('.tabs a[data-tab=beleg]');
+  if(a){let b=a.querySelector('.badge');if(n&&!b){b=document.createElement('span');b.className='badge';a.appendChild(b)}
+    if(b){if(n){b.textContent=n;a.setAttribute('aria-label',`Beleg, ${n} auf dem Stapel`)}else{b.remove();a.removeAttribute('aria-label')}}}
+  const bar=document.getElementById('stackbar');if(bar)bar.outerHTML=stackBar();
 }
 function askMulti(files){
   files=files.filter(Boolean);if(!files.length)return;
-  if(files.length===1){ui.queue=null;ui.qTotal=0;runOCR(files[0]);return}
-  ui.pick=files;ui.draft=null;ui.err='';ui.flash='';go('beleg');
+  if(files.length===1){stackAdd([files]);return}
+  ui.pick=files;ui.err='';ui.flash='';go('beleg');
 }
 function parseNow(pre){
   const t=ui.paste;

@@ -13,7 +13,7 @@ function render(){
   document.querySelectorAll('.tabs a').forEach(a=>a.setAttribute('aria-current',a.dataset.tab===ui.tab?'page':'false'));
   document.getElementById('month-label').textContent=ymLabel(ui.ym);
   let h=(ui.rescue&&ui.snaps&&ui.snaps.length?`<div class="note bad" role="alert"><b>Deine gespeicherten Daten ließen sich nicht lesen.</b> Es gibt eine Sicherheitskopie vom ${esc(fmtD(ui.snaps[0].day.slice(0,10)))} mit ${ui.snaps[0].n} Belegen.<div class="row" style="margin-top:8px"><button class="primary" data-act="snap-yes" data-day="${esc(ui.snaps[0].day)}">Sicherheitskopie zurückholen</button><button class="ghost" data-act="rescue-no">Nein, neu anfangen</button></div></div>`:'')+(storageOk?'':`<div class="note bad"><b>Speichern ist blockiert.</b> Änderungen gehen beim Schließen verloren. Prüfe, ob der Speicher des Handys voll ist, und sichere deine Daten unter „Mehr“.</div>`);
-  if(ui.updateAvail) h+=`<div class="note update" role="status"><b>Neue Version ${esc(ui.updateAvail)} verfügbar.</b> ${ui.draft?'Speichere oder verwirf zuerst deinen Beleg, sonst geht er verloren.':'Deine Daten bleiben erhalten.'}${getLock()?' Danach fragt die App einmal nach deiner PIN.':''}
+  if(ui.updateAvail) h+=`<div class="note update" role="status"><b>Neue Version ${esc(ui.updateAvail)} verfügbar.</b> ${ui.draft&&!ui.draft.sid?'Speichere oder verwirf zuerst deinen Beleg, sonst geht er verloren.':'Deine Daten bleiben erhalten.'+(ui.stack.length?' Der Belegstapel auch.':'')}${getLock()?' Danach fragt die App einmal nach deiner PIN.':''}
     <div class="row" style="margin-top:8px"><button class="primary" data-act="app-reload">Jetzt laden</button><button class="ghost" data-act="update-later">Später</button></div></div>`;
   h+=ui.tab==='beleg'?vBeleg():ui.tab==='fixkosten'?vFixed():ui.tab==='verlauf'?vVerlauf():ui.tab==='mehr'?vMehr():vMonat();
   if(ui.tut)h+=vTut();
@@ -21,6 +21,7 @@ function render(){
   if(ui.slideDir){const c='slide-'+ui.slideDir;ui.slideDir=null;main.classList.remove('slide-l','slide-r');if(!reduceMotion()){void main.offsetWidth;main.classList.add(c)}}
   document.documentElement.classList.toggle('tut-open',!!ui.tut);
   if(ui.tut){const c=document.getElementById('tut-card');if(c)c.focus({preventScroll:true})}
+  stackRefresh();if(ui.draft&&ui.draft.sid)stackKeep();
 }
 function scrollToHead(id){const n=document.getElementById(id);if(n){const r=n.getBoundingClientRect(),hh=(header&&header.offsetHeight)||0;if(r.top<hh+8||r.top>window.innerHeight*0.6)window.scrollBy({top:r.top-hh-12})}}
 function focusForm(id){const n=document.getElementById(id);if(n){const f=n.closest('form')||n;const r=f.getBoundingClientRect(),hh=(header&&header.offsetHeight)||0;if(r.top<hh||r.bottom>window.innerHeight)window.scrollBy({top:r.top-hh-12});n.focus({preventScroll:true})}}
@@ -92,8 +93,11 @@ function saveDraft(){
   let tplMsg='';if(d.asTemplate&&!d.refund){tplMsg=addTemplate(rec)?' · Vorlage gemerkt':'';persist()}
   ui.draft=null;ui.paste='';ui.err='';ui.dup=null;ui.dupOk=false;ui.ym=rec.date.slice(0,7);ui.open=rec.id;
   const msg=(d.refund?'Retoure gespeichert: ':'Beleg gespeichert: ')+fmt(rTotal(rec))+(learned?` · ${learned} ${learned===1?'Zuordnung':'Zuordnungen'} gelernt`:'')+tplMsg;
-  if(ui.qTotal>1){ui.qSaved=(ui.qSaved||0)+1;ui.ym=thisYM();if(queueNext())return}
-  if(location.hash!=='#monat'){ui.flashNext=msg;location.hash='#monat'}else{ui.flash=msg;render()}
+  if(d.sid){stackDrop(d.sid);ui.stackDone=(ui.stackDone||0)+1;
+    if(ui.stack.length){ui.flash=msg;ui.ym=thisYM();stackShow();render();window.scrollTo(0,0);return}}
+  const fin=d.sid&&ui.stackDone>1?` · Stapel erledigt (${ui.stackDone} Belege)`:'';if(d.sid)ui.stackDone=0;
+  if(location.hash!=='#monat'){ui.flashNext=msg+fin;location.hash='#monat'}else{ui.flash=msg+fin;render()}
+  if(ui.stack.length)stackShow();
 }
 
 function doImport(text){
@@ -203,7 +207,7 @@ document.addEventListener('click',ev=>{
     case 'tut-go':closeTut(true);break;
     case 'tut-back':if(ev.target===b)closeTut(false);break;
     case 'seen':state.prefs.seenVersion=APP_VERSION;newList=[];persist();render();break;
-    case 'app-reload':location.reload();break;
+    case 'app-reload':stackKeep(true);setTimeout(()=>location.reload(),150);break;
     case 'update-later':ui.updateAvail=null;ui.updateSnoozed=true;render();break;
     case 'show-items':if(ui.draft)ui.draft.fix=null;if(ui.draft&&ui.draft.collapsed){ui.draft.items=ui.draft.collapsed;ui.draft.collapsed=null;render()}break;
     case 'total-only':if(ui.draft)ui.draft.fix=null;{const d=ui.draft;if(!d||d.total==null)break;const cs={};d.items.forEach(x=>{if(x.cat)cs[x.cat]=(cs[x.cat]||0)+Math.abs(toNum(x.amount)||0)});
@@ -220,7 +224,7 @@ document.addEventListener('click',ev=>{
     case 'tpl-del':state.templates=state.templates.filter(t=>t.id!==id);if(!state.templates.length)ui.tplEdit=false;persist();render();break;
     case 'photo':ui.action='';document.getElementById('photo').click();break;
     case 'sample':ui.paste=SAMPLE();ui.err='';render();break;
-    case 'parse':{ui.paste=(document.getElementById('bon-text')||{}).value||'';parseNow();break}
+    case 'parse':{ui.paste=(document.getElementById('bon-text')||{}).value||'';const e=!ui.draft&&ui.stack[0]&&ui.stack[0].status==='error'?ui.stack[0]:null;parseNow();if(e&&ui.draft){ui.draft.sid=e.id;stackKeep(true);render()}break}
     case 'manual':ui.draft={id:null,refund:false,merchant:'',date:today(),total:null,always:false,items:[{name:'',amount:'',cat:'',src:'',flag:true}]};ui.err='';ui.dup=null;ui.dupOk=false;render();break;
     case 'add-row':if(ui.draft)ui.draft.fix=null;d.items.push({name:'',amount:'',cat:'',src:'',flag:true});render();{const n=document.getElementById('n-'+(d.items.length-1));if(n)n.focus()}break;
     case 'del-row':if(ui.draft)ui.draft.fix=null;if(d.removed&&d.items[i]&&d.items[i].o)d.removed.push(d.items[i].o);d.items.splice(i,1);if(!d.items.length)d.items.push({name:'',amount:'',cat:'',src:'',flag:true});render();break;
@@ -230,8 +234,12 @@ document.addEventListener('click',ev=>{
     case 'accept-all':d.items.forEach(x=>{if(!x.cat&&x.suggest){x.cat=x.suggest;x.src='Vorschlag übernommen'}});ui.err='';render();break;
     case 'save':saveDraft();break;
     case 'save-dup':ui.dupOk=true;ui.dup=null;saveDraft();break;
-    case 'cancel':ui.draft=null;ui.err='';ui.dup=null;if(ui.photoUrl){URL.revokeObjectURL(ui.photoUrl);ui.photoUrl=null}if(ui.qTotal>1&&queueNext())break;render();break;
-    case 'rot-reread':if(ui.lastFile)runOCR(ui.lastFile,{rot:((ui.rot||0)+90)%360});break;
+    case 'cancel':{const sid=ui.draft&&ui.draft.sid;ui.draft=null;ui.err='';ui.flash='';ui.dup=null;if(ui.photoUrl){URL.revokeObjectURL(ui.photoUrl);ui.photoUrl=null}
+      if(sid)stackDrop(sid);if(ui.stack.length){stackShow();render();window.scrollTo(0,0)}else render();break}
+    case 'rot-reread':stackRotate();break;
+    case 'stack-later':stackLater();break;
+    case 'stack-retry':stackRetry();break;
+    case 'stack-drop':{const e=ui.stack[0];if(e&&!ui.draft){stackDrop(e.id);ui.err='';stackShow();render()}break}
     case 'apply-fix':{const d=ui.draft;if(d&&d.fix&&d.items[d.fix.i]){d.items[d.fix.i].amount=fmtIn(d.fix.amount);d.items[d.fix.i].check=false;d.fix=null;render()}break}
     case 'snap-ask':ui.snapConfirm=b.dataset.day;render();break;
     case 'snap-no':ui.snapConfirm=null;render();break;
@@ -246,11 +254,9 @@ document.addEventListener('click',ev=>{
       state.receipts.push({id:uid(),date:ym===thisYM()?today():lastDay(ym),merchant:'Nicht erfasst',items:[{name:'Nicht erfasste Ausgaben (Kassensturz)',amount:i.diff,cat:'sonstiges'}]});
       persist();ui.flash=`${fmt(i.diff)} als „nicht erfasst“ gebucht.`}render();break}
     case 'yr-open':ui.yrOpen=!ui.yrOpen;render();if(ui.yrOpen)scrollToHead('jahr');break;
-    case 'pick-sep':{const f=ui.pick||[];ui.pick=null;startQueue(f);break}
-    case 'pick-merge':{const f=ui.pick||[];runPages(f);break}
+    case 'pick-sep':{const f=ui.pick||[];ui.pick=null;stackAdd(f.map(x=>[x]));break}
+    case 'pick-merge':{const f=ui.pick||[];ui.pick=null;stackAdd([f]);break}
     case 'pick-cancel':ui.pick=null;render();break;
-    case 'queue-next':ui.err='';queueNext();break;
-    case 'queue-stop':dropPrefetch();ui.queue=[];ui.err='';if(!ui.draft&&!ui.ocr)queueNext();else render();break;
     case 'jump':{ev.preventDefault();const n=document.getElementById(b.dataset.to);if(n)n.scrollIntoView({block:'start'});break}
     case 'goal-new':ui.goalNew=b.dataset.pot?'pot':'goal';ui.planOpen='sparziele';ui.goalEdit=null;ui.depositFor=null;ui.err='';render();focusForm('g-name');break;
     case 'goal-edit':ui.goalEdit=id;ui.goalNew=false;ui.depositFor=null;ui.err='';render();focusForm('g-name');break;
@@ -349,6 +355,7 @@ document.addEventListener('input',ev=>{
   if(t.id==='rule-filter'){ui.ruleFilter=t.value;const c=document.getElementById('prod-list');if(c)c.innerHTML=prodList();return}
   if(t.id==='search'){ui.search=t.value;const c=document.getElementById('search-res');if(c)c.innerHTML=searchResults();return}
   if(!d)return;
+  if(d.sid)stackKeep();
   if(t.dataset.f==='merchant'){d.merchant=t.value;return}
   if(t.dataset.f==='date'){d.date=t.value;d.dateGuessed=false;return}
   if(t.dataset.f==='total'){const v=toNum(t.value);d.total=t.value.trim()&&!isNaN(v)?v:null;updateSums();return}
@@ -496,7 +503,8 @@ async function checkUpdate(){
 setTimeout(checkUpdate,2500);
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)checkUpdate();
-  if(document.hidden){ui.hiddenAt=Date.now();return}
+  if(document.hidden){ui.hiddenAt=Date.now();stackKeep(true);return}
+  stackPump();
   if(!ui.locked&&getLock()&&ui.hiddenAt&&Date.now()-ui.hiddenAt>60000){ui.locked=true;ui.lockErr='';render()}
 });
 document.addEventListener('keydown',e=>{
@@ -516,7 +524,7 @@ const reduceMotion=()=>window.matchMedia&&matchMedia('(prefers-reduced-motion: r
 let tabSw=null;
 document.addEventListener('touchstart',e=>{
   tabSw=null;
-  if(ui.tut||ui.locked||ui.ocr||e.touches.length!==1)return;
+  if(ui.tut||ui.locked||e.touches.length!==1)return;
   const t=e.touches[0],el=e.target;
   if(el.closest&&el.closest('select,.chart,.tut-back,[contenteditable]'))return;
   const fld=el.closest&&el.closest('input,textarea');if(fld&&document.activeElement===fld)return; // nur Felder, in denen du gerade schreibst
@@ -592,5 +600,6 @@ async function boot(){
   checkShared();
   loadSnaps();
   kiPrefetch();
+  stackLoad().then(()=>{stackRefresh();stackPump();stackShow()});
 }
 boot();

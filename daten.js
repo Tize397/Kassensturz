@@ -3,7 +3,7 @@
 // daten.js → erkennung.js → ansichten.js → app.js
 'use strict';
 const KEY='kassensturz-v1';
-const APP_VERSION='2.13.0'; // zusammen mit version.json und sw.js hochzählen
+const APP_VERSION='2.14.0'; // zusammen mit version.json und sw.js hochzählen
 const TESSERACT_URL='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const MONTHS=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 const MSHORT=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
@@ -84,8 +84,10 @@ const KW={
    Beide gehören nur zu dieser App-Adresse; andere Webseiten und Apps kommen nicht heran.
    Beim Start gewinnt die neuere lesbare Kopie (Zeitstempel savedAt). */
 let storageOk=true,loadBroken=false,booted=false,lastJson=null,lsFull=false;
-function dataDb(){return new Promise((res,rej)=>{try{const r=indexedDB.open('kassensturz-daten',2);
-  r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv');if(!d.objectStoreNames.contains('reports'))d.createObjectStore('reports',{autoIncrement:true})};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blocked'))}catch(e){rej(e)}})}
+function dataDb(){return new Promise((res,rej)=>{try{const r=indexedDB.open('kassensturz-daten',3);
+  r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv');if(!d.objectStoreNames.contains('reports'))d.createObjectStore('reports',{autoIncrement:true});
+    if(!d.objectStoreNames.contains('stack'))d.createObjectStore('stack',{keyPath:'id'});if(!d.objectStoreNames.contains('stackFiles'))d.createObjectStore('stackFiles')};
+  r.onsuccess=()=>{const d=r.result;d.onversionchange=()=>{d.close();dbConn=null};res(d)};r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blocked'))}catch(e){rej(e)}})}
 let dbConn=null;
 // Erkennungsberichte (nur mit Entwickler-Werkzeugen): eigene Ablage in derselben Datenbank
 async function repStore(mode){if(!dbConn)dbConn=await dataDb();return dbConn.transaction('reports',mode).objectStore('reports')}
@@ -94,6 +96,14 @@ async function repAdd(o){return reqP((await repStore('readwrite')).add(o))}
 async function repAll(){return reqP((await repStore('readonly')).getAll())}
 async function repCount(){return reqP((await repStore('readonly')).count())}
 async function repClear(){return reqP((await repStore('readwrite')).clear())}
+// Belegstapel: noch nicht gespeicherte Belege (Fotos/PDFs, Leseergebnis, angefangene Prüfung). Nach dem Speichern wieder gelöscht.
+async function stkStore(name,mode){if(!dbConn)dbConn=await dataDb();return dbConn.transaction(name,mode).objectStore(name)}
+async function stkAll(){return reqP((await stkStore('stack','readonly')).getAll())}
+async function stkPut(e){const {files,...o}=e;return reqP((await stkStore('stack','readwrite')).put(o))}
+async function stkFilePut(key,blob){return reqP((await stkStore('stackFiles','readwrite')).put(blob,key))}
+async function stkFileGet(key){return reqP((await stkStore('stackFiles','readonly')).get(key))}
+async function stkDel(e){await reqP((await stkStore('stack','readwrite')).delete(e.id));const fs=await stkStore('stackFiles','readwrite');
+  for(let k=0;k<(e.parts||[]).length;k++)fs.delete(e.id+'#'+k)}
 async function dbGet(){if(!dbConn)dbConn=await dataDb();return new Promise((res,rej)=>{const q=dbConn.transaction('kv','readonly').objectStore('kv').get('state');q.onsuccess=()=>res(q.result||null);q.onerror=()=>rej(q.error)})}
 let dbQueue=Promise.resolve(),dbOk=null;
 function dbPut(json){
@@ -217,7 +227,7 @@ let state=migrate(seed());   // Platzhalter, der echte Stand wird beim Start gel
 
 const ui={tab:'monat',ym:thisYM(),draft:null,paste:'',open:null,confirmDel:null,confirmCat:null,
   fixedEdit:null,fixedKind:'out',ruleFilter:'',search:'',chartCat:'',flash:'',exportText:'',importMsg:'',confirmClear:false,
-  err:'',dup:null,dupOk:false,ocr:null,photoUrl:null,installEvt:null,installed:false,
+  err:'',dup:null,dupOk:false,stack:[],stackProg:null,stackDone:0,photoUrl:null,installEvt:null,installed:false,
   locked:false,lockFails:0,lockUntil:0,lockErr:'',lockMsg:'',forgot:0,hiddenAt:0,
   plainBackup:false,backupErr:'',exportEnc:false,pendingImport:null,pendingEnc:false,
   goalEdit:null,goalNew:false,depositFor:null,depositSign:1,confirmGoal:null,taxYear:+thisYM().slice(0,4),yearHide:false,action:'',
