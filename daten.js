@@ -1,9 +1,9 @@
 // Kassensturz – Grundlagen, Kategorien, Speicher und Berechnungen
 // Die Dateien werden in dieser Reihenfolge geladen und teilen sich ihre Namen:
-// daten.js → erkennung.js → ansichten.js → app.js
+// daten.js → erkennung.js → konto.js → ki.js → ansichten.js → app.js
 'use strict';
 const KEY='kassensturz-v1';
-const APP_VERSION='2.14.0'; // zusammen mit version.json und sw.js hochzählen
+const APP_VERSION='2.15.0'; // zusammen mit version.json und sw.js hochzählen
 const TESSERACT_URL='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const MONTHS=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 const MSHORT=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
@@ -221,6 +221,7 @@ function migrate(s){
   s.templates=Array.isArray(s.templates)?s.templates:[];s.prefs=s.prefs||{};
   s.budgets=s.budgets||{};s.useBudgets=!!s.useBudgets;s.v=3;
   s.kasse=s.kasse&&typeof s.kasse==='object'?s.kasse:{};
+  s.rules.bankFix=s.rules.bankFix||{};s.bankSeen=s.bankSeen&&typeof s.bankSeen==='object'?s.bankSeen:{};
   return s;
 }
 let state=migrate(seed());   // Platzhalter, der echte Stand wird beim Start geladen (boot)

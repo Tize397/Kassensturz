@@ -1,0 +1,4 @@
+Erfundene Kontoauszüge zum Testen der Funktion „Kontoauszüge einlesen“.
+Alle Namen, Nummern und Beträge sind ausgedacht. Der Aufbau ist den Auszügen
+von ING, Sparkasse, DKB, Volksbank, comdirect, N26 und Revolut nachempfunden.
+Echte Auszüge gehören nie in diesen Ordner.

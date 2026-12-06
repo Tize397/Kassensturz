@@ -58,8 +58,41 @@ function learnFromDraft(d,items,mk){
   if(d.below)state.rules.layout[mk]={below:true};
   if(!Object.keys(F).length)delete state.rules.fix[mk];if(!Object.keys(D).length)delete state.rules.drop[mk];
 }
+// Kontoauszug übernehmen: Ausgaben und Erstattungen als Belege, Einnahmen als einmalige Einnahme
+function saveStmt(){
+  const d=ui.draft,take=d.rows.filter(r=>r.kind==='out'||r.kind==='refund'||r.kind==='income');
+  const miss=take.filter(r=>r.kind!=='income'&&!r.cat);
+  if(miss.length){ui.err=`${miss.length} ${miss.length===1?'Umsatz hat':'Umsätze haben'} noch keine Kategorie. Wähle sie aus oder stelle die Art auf „Überspringen“.`;render();
+    const el=document.getElementById('sc-'+d.rows.indexOf(miss[0]));if(el){el.scrollIntoView({block:'center'});el.focus()}return}
+  let n=0,learned=0;
+  for(const r of take){
+    const name=(r.merchant||'').trim().slice(0,60)||r.type||'Umsatz';
+    if(r.kind==='income'){state.fixed.push({id:uid(),kind:'in',name,amount:r2(r.amount),interval:0,start:r.date.slice(0,7),end:'',cat:'',bank:r.h});n++;continue}
+    const rec={id:uid(),date:r.date,merchant:name,items:[{name,amount:r2(r.kind==='refund'?-r.amount:r.amount),cat:r.cat}],bank:r.h};
+    if(r.kind==='refund')rec.refund=true;
+    state.receipts.push(rec);n++;
+    const mk=normKey(name);
+    if(mk&&r.kind==='out'){const m=state.rules.merchants[mk];if(!m||(!m.always&&m.cat!==r.cat)){state.rules.merchants[mk]={cat:r.cat,always:false};learned++}}
+  }
+  // Fixkosten-Zuordnungen lernen, wenn du die Art selbst geändert hast
+  d.rows.forEach(r=>{const mk=normKey(r.merchant);if(!mk||!r.touched)return;
+    if(r.kind==='fixed'){const fx=r.fixId?null:stmtFixed(r);state.rules.bankFix[mk]=r.fixId||(fx&&fx.f&&fx.f.id)||'*'}
+    else if(state.rules.bankFix[mk])delete state.rules.bankFix[mk]});
+  // alle Umsätze als bearbeitet merken: beim nächsten Auszug mit Überschneidung nicht noch einmal anbieten
+  d.rows.forEach(r=>{state.bankSeen[r.h]=1});
+  const ks=Object.keys(state.bankSeen);if(ks.length>5000)ks.slice(0,ks.length-5000).forEach(k=>delete state.bankSeen[k]);
+  persist();
+  const cash=d.rows.filter(r=>r.kind==='cash').reduce((a,r)=>a+r.amount,0),fx=d.rows.filter(r=>r.kind==='fixed').length;
+  const msg=`${n} ${n===1?'Umsatz':'Umsätze'} übernommen`+(fx?` · ${fx} Fixkosten übersprungen`:'')+(cash?` · ${fmt(cash)} Bargeld abgehoben`:'')+(learned?` · ${learned} ${learned===1?'Händler':'Händler'} gelernt`:'');
+  ui.draft=null;ui.err='';ui.ym=(d.to||today()).slice(0,7);
+  if(d.sid){stackDrop(d.sid);ui.stackDone=(ui.stackDone||0)+1;
+    if(ui.stack.length){ui.flash=msg;stackShow();render();window.scrollTo(0,0);return}}
+  if(location.hash!=='#monat'){ui.flashNext=msg;location.hash='#monat'}else{ui.flash=msg;render()}
+  if(ui.stack.length)stackShow();
+}
 function saveDraft(){
   const d=ui.draft;
+  if(d&&d.kind==='stmt'){saveStmt();return}
   const items=d.items.map(i=>{const o={name:i.name.trim()||'Ohne Bezeichnung',amount:toNum(i.amount),cat:i.cat};if(i.tax)o.tax=i.tax;return o});
   const missing=items.filter(i=>!i.cat).length;
   if(missing){ui.err=`${missing} ${missing===1?'Position hat':'Positionen haben'} noch keine Kategorie. Wähle sie aus, dann lässt sich der Beleg speichern.`;render();
@@ -285,6 +318,10 @@ document.addEventListener('click',ev=>{
       if(!nm){ui.err='Bitte gib der Kategorie einen Namen.';render();break}
       if(state.categories.some(x=>x.id!==c.id&&x.name.toLowerCase()===nm.toLowerCase())){ui.err=`„${nm}“ gibt es schon.`;render();break}
       c.name=nm.slice(0,30);if(ui.catColor)c.color=ui.catColor;ui.catEdit=null;ui.catColor=null;ui.err='';persist();render();break}
+    case 'stmt-on':state.prefs.stmt=true;persist();render();window.scrollTo(0,0);break;
+    case 'bankfix-del':delete state.rules.bankFix[t.dataset.k];persist();render();break;
+    case 'dev-skel':{const d=ui.draft;if(!d||!d.skel)break;repAdd({app:APP_VERSION,art:'aufbau',erstellt:new Date().toISOString(),bank:d.bank||'',kontoauszug:d.kind==='stmt',umsaetze:d.rows?d.rows.length:0,aufbau:d.skel})
+      .then(()=>repCount()).then(n=>{ui.skelDone=n;ui.repCount=n;render()}).catch(()=>{ui.err='Der Bericht ließ sich nicht speichern.';render()});break}
     case 'dev-report':makeReport().then(n=>{if(n){ui.repDone=n;render()}}).catch(()=>{ui.err='Der Bericht ließ sich nicht speichern.';render()});break;
     case 'reports-share':shareReports();break;
     case 'reports-clear':ui.repClear=true;render();break;
@@ -356,11 +393,13 @@ document.addEventListener('input',ev=>{
   if(t.id==='search'){ui.search=t.value;const c=document.getElementById('search-res');if(c)c.innerHTML=searchResults();return}
   if(!d)return;
   if(d.sid)stackKeep();
+  if(t.dataset.sf==='merchant'&&d.rows&&d.rows[+t.dataset.i]){d.rows[+t.dataset.i].merchant=t.value;return}
   if(t.dataset.f==='merchant'){d.merchant=t.value;return}
   if(t.dataset.f==='date'){d.date=t.value;d.dateGuessed=false;return}
   if(t.dataset.f==='total'){const v=toNum(t.value);d.total=t.value.trim()&&!isNaN(v)?v:null;updateSums();return}
   if(t.dataset.row!=null&&t.dataset.k!=='cat'&&t.dataset.k!=='tax'){d.items[+t.dataset.row][t.dataset.k]=t.value;if(t.dataset.k==='amount'){d.items[+t.dataset.row].check=false;t.classList.remove('chk');updateSums()}return}
 });
+document.addEventListener('toggle',ev=>{const t=ev.target;if(t&&t.dataset&&t.dataset.grp){ui.sOpen=ui.sOpen||{};ui.sOpen[t.dataset.grp]=t.open}},true);
 document.addEventListener('change',ev=>{
   const t=ev.target,d=ui.draft;
   if((t.id==='fx-name'||t.id==='fx-cat')&&document.getElementById('fx-tax')){
@@ -378,6 +417,7 @@ document.addEventListener('change',ev=>{
   if(t.id==='use-ki'){state.prefs.ki=t.checked;persist();if(t.checked)kiPrefetch();render();return}
   if(t.id==='use-dev'){state.prefs.dev=t.checked;persist();if(t.checked)repCount().then(n=>{ui.repCount=n;render()}).catch(()=>{});render();return}
   if(t.id==='use-kasse'){state.prefs.kasse=t.checked;persist();render();return}
+  if(t.id==='use-stmt'){state.prefs.stmt=t.checked;persist();render();return}
   if(t.id==='kasse-tol'){const v=t.value.trim()?toNum(t.value):10;if(!isNaN(v)&&v>=0){state.prefs.kasseTol=r2(v);persist()}t.value=fmtIn(kasseTol());return}
   if(t.name==='g-kind'){goalKindSwitch(t.value);return}
   if(t.id==='yr-sel'){ui.yr=+t.value;render();return}
@@ -388,6 +428,13 @@ document.addEventListener('change',ev=>{
     if(enc&&!val('import-pw')){ui.pendingImport=txt;ui.pendingEnc=true;ui.importMsg='Dieses Backup ist verschlüsselt. Gib das Passwort ein und tippe auf „Wiederherstellen“.';render();const n=document.getElementById('import-pw');if(n)n.focus()}
     else importAny(txt,val('import-pw'))};r.readAsText(t.files[0]);t.value='';return}
   if(!d)return;
+  if(t.dataset.sf&&d.rows){const r=d.rows[+t.dataset.i];if(!r)return;
+    if(t.dataset.sf==='kind'){r.kind=t.value;r.touched=1;if((r.kind==='out'||r.kind==='refund')&&!r.cat)r.cat=stmtCat(r);ui.err='';renderKeepFocus()}
+    else if(t.dataset.sf==='cat'){r.cat=t.value;ui.err='';
+      // gleicher Händler weiter unten im Auszug bekommt dieselbe Kategorie
+      d.rows.forEach(x=>{if(x!==r&&!x.cat&&(x.kind==='out'||x.kind==='refund')&&normKey(x.merchant)===normKey(r.merchant))x.cat=t.value});renderKeepFocus()}
+    else if(t.dataset.sf==='merchant'&&!r.cat&&(r.kind==='out'||r.kind==='refund')){const c=stmtCat(r);if(c){r.cat=c;renderKeepFocus()}}
+    if(d.sid)stackKeep();return}
   if(t.dataset.f==='merchant'){const before=JSON.stringify(d.items.map(i=>[i.cat,i.suggest]));reclassify();if(JSON.stringify(d.items.map(i=>[i.cat,i.suggest]))!==before)renderKeepFocus();return}
   if(t.dataset.f==='always'){d.always=t.checked;return}
   if(t.dataset.f==='pot'){d.pot=t.value;return}

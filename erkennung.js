@@ -753,6 +753,16 @@ async function readPdf(file){
   const lib=await loadPdfjs();
   const doc=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,
     cMapUrl:PDFJS_BASE+'cmaps/',cMapPacked:true,standardFontDataUrl:PDFJS_BASE+'standard_fonts/'}).promise;
+  // Kontoauszug? Seite 1 mit Positionen prüfen und dann alle Seiten lesen
+  let skel='';
+  try{
+    const p1=await pdfPages(doc,1),L1=pdfLines(p1[0]);
+    if(findHeader(L1)&&/kontoauszug|kontostand|saldo|buchung|valuta|wertstellung|ums(ä|ae)tze|account statement|statement|balance/i.test(L1.map(l=>l.text).join(' '))){
+      const pages=await pdfPages(doc,40),st=parseStatement(pages);
+      if(st&&st.rows.length>=2){st.skel=pdfSkeleton(pages);return {text:'',stmt:st}}
+    }
+    if(state.prefs.dev)skel=pdfSkeleton(await pdfPages(doc,4));
+  }catch(e){}
   const n=Math.min(doc.numPages,4);let text='';
   for(let i=1;i<=n;i++){const pg=await doc.getPage(i);text+=pageText(await pg.getTextContent())+'\n';setProgress('Lese PDF …',i/n)}
   if(letters(text)>=20){
@@ -761,7 +771,8 @@ async function readPdf(file){
     for(let i=1;i<=n&&!codes.length;i++){try{setProgress('Suche QR-Code …',i/n);const pg=await doc.getPage(i);const vp=pg.getViewport({scale:2});
       const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);
       await pg.render({canvasContext:c.getContext('2d'),canvas:c,viewport:vp}).promise;codes.push(...await scanCodes(c,c.width,c.height))}catch(e){}}
-    return {text,p:parseReceipt(text),codes};
+    const p=parseReceipt(text);if(skel)p.skel=skel;
+    return {text,p,codes};
   }
   // eingescannt: erste Seite als Bild rendern und erkennen
   const pg=await doc.getPage(1);const vp0=pg.getViewport({scale:1});const vp=pg.getViewport({scale:Math.min(3,1600/vp0.width)});
@@ -910,6 +921,7 @@ async function stackRead(e){
   const files=await stackFiles(e);
   if(files.length===1){
     const res=await readOne(files[0],false,e.rot||0,e.rot!=null);
+    if(res.stmt)return {stmt:res.stmt,text:'',rot:0};
     if(!(res.text||'').trim())throw new Error(isPdf(files[0])?'emptypdf':'empty');
     return {text:res.text,p:applyCodes(res.p,res.codes),rot:res.rot||0};
   }
@@ -936,7 +948,7 @@ async function stackPump(){
       e.status='reading';ui.stackProg={id:e.id,label:'Bereite Foto vor …',p:0};stackSave(e);stackRefresh();
       try{
         const r=await stackRead(e);
-        if(!r.p.items.length&&r.p.total==null){e.res={text:r.text,rot:r.rot};throw new Error('noamounts')}
+        if(!r.stmt&&!r.p.items.length&&r.p.total==null){e.res={text:r.text,rot:r.rot};throw new Error('noamounts')}
         e.res=r;e.status='ready';delete e.err;
       }catch(x){e.status='error';e.err=stackErr(x,e)}
       ui.stackProg=null;
@@ -958,9 +970,10 @@ async function stackOpen(e){
   try{const fs=await stackFiles(e);if(fs.length===1&&!isPdf(fs[0]))url=URL.createObjectURL(fs[0])}catch(x){}
   if(ui.draft||!ui.stack.includes(e)){if(url)URL.revokeObjectURL(url);stackRefresh();return}
   if(ui.photoUrl)URL.revokeObjectURL(ui.photoUrl);ui.photoUrl=url;
-  ui.paste=e.res.text;ui.rot=e.res.rot||0;ui.err='';ui.dup=null;ui.dupOk=false;ui.repDone=0;
+  ui.paste=e.res.text;ui.rot=e.res.rot||0;ui.err='';ui.dup=null;ui.dupOk=false;ui.repDone=0;ui.skelDone=0;
   if(e.draft)ui.draft=e.draft;
-  else{ui.draft=makeDraft(e.res.p);ui.draft.text=e.res.text;ui.draft.removed=[]}
+  else if(e.res.stmt)ui.draft=makeStmtDraft(e.res.stmt);
+  else{ui.draft=makeDraft(e.res.p);ui.draft.text=e.res.text;ui.draft.removed=[];if(e.res.p.skel)ui.draft.skel=e.res.p.skel}
   ui.draft.sid=e.id;
   if(ui.tab==='beleg'){render();window.scrollTo(0,0)}else stackRefresh();
 }

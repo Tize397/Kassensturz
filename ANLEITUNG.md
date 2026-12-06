@@ -13,7 +13,7 @@ Am bequemsten geht das am Computer (ca. 10 Minuten).
 1. Oben rechts auf „+“ → „New repository“.
 2. Name: `kassensturz`, Sichtbarkeit „Public“, dann „Create repository“.
 3. Auf „uploading an existing file“ klicken.
-4. Alle Dateien und die Ordner `ki` und `tests` aus diesem ZIP hineinziehen (index.html, die sechs Programmdateien daten.js, erkennung.js, ki.js, ki-worker.js, ansichten.js und app.js, sw.js, version.json, manifest.webmanifest und alle fünf Icons).
+4. Alle Dateien und die Ordner `ki` und `tests` aus diesem ZIP hineinziehen (index.html, die sieben Programmdateien daten.js, erkennung.js, konto.js, ki.js, ki-worker.js, ansichten.js und app.js, sw.js, version.json, manifest.webmanifest und alle fünf Icons).
 5. Unten auf „Commit changes“.
 
 ## 3. Als Webseite freischalten
@@ -40,6 +40,19 @@ Am bequemsten geht das am Computer (ca. 10 Minuten).
 - Die Fotoerkennung lädt beim ersten Mal einmalig deutsche Sprachdaten (Internet nötig).
 - Unter „Mehr → Backup & Export“ regelmäßig „Backup teilen“ und z. B. Google Drive wählen. Die App erinnert dich, wenn das letzte Backup älter als einen Monat ist.
 - Updates: Bei einer neuen Version alle Dateien aus dem ZIP bei GitHub erneut hochladen (vorhandene ersetzen). Eine alte Datei `icon-text-192.png` kannst du bei GitHub löschen, sie wird nicht mehr gebraucht. Die App zeigt danach „Neue Version verfügbar“, ein Tipp auf „Jetzt laden“ genügt. Deine Daten bleiben erhalten.
+
+## Neu in 2.15: Kontoauszüge einlesen (optional)
+- **Einschalten** unter „Mehr → Kontoauszüge“. Ab Werk ist es aus. Teilst du einen Auszug, solange es aus ist, sagt dir die App das und bietet das Einschalten an.
+- **So geht's:** Kontoauszug als PDF aus dem Postfach deiner Banking-App mit Kassensturz teilen. Er landet wie ein Bon auf dem Belegstapel.
+- **Die App zeigt alle Umsätze zum Abhaken:**
+  - Neue Ausgaben, Erstattungen und Einnahmen stehen oben, mit Kategorie, sobald die App den Händler kennt.
+  - Schon fotografierte Belege (gleicher Betrag, passendes Datum) und deine Fixkosten übernimmt sie nicht doppelt. Weicht der Betrag einer Fixkosten-Abbuchung ab, gibt es einen Hinweis.
+  - Bei Kartenzahlungen zählt das Kaufdatum, bei PayPal der echte Händler.
+  - Bargeld-Abhebungen werden nur vermerkt, nicht als Ausgabe gezählt.
+- **Art ändern:** Bei jedem Umsatz lässt sich die Art umstellen (Ausgabe, Erstattung, Einnahme, Fixkosten, Bargeld, Überspringen). Stellst du einen Umsatz auf „Fixkosten“, merkt sich die App das für den nächsten Auszug.
+- **Doppelt teilen schadet nicht:** Schon bearbeitete Umsätze erkennt die App beim nächsten Auszug wieder.
+- **Banken:** Getestet mit nachgebauten Auszügen im Stil von ING, DKB, Sparkasse, Volksbank, comdirect, N26 und Revolut (Ordner `tests/kontoauszuege`, alles erfunden). Wird ein echter Auszug falsch gelesen: In den Entwickler-Werkzeugen gibt es einen anonymen Aufbau-Bericht, in dem alle Buchstaben durch x und alle Ziffern durch 0 ersetzt sind.
+- **Datenschutz:** Der Auszug wird nur auf dem Handy gelesen. Gespeichert werden nur die Umsätze, die du übernimmst (Datum, Händler, Betrag, Kategorie), nie IBAN, Name oder Adresse. Die PDF wird danach wieder gelöscht.
 
 ## Neu in 2.14: Belegstapel
 - Wähle oder teile beliebig viele Fotos und PDFs. Die App legt sie auf einen Stapel und liest sie selbstständig nacheinander. Du kannst währenddessen etwas anderes in der App machen oder die App wechseln.
